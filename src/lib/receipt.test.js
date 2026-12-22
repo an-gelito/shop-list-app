@@ -43,11 +43,59 @@ VATABLE SALES             268.75`)
     const good = parseReceipt('EGGS 108.00\nLESS PROMO -8.00\nTOTAL 100.00')
     const bad = parseReceipt('EGGS 108.00\nSOAP 65.00\nOIL 98.00')
     expect([addsUp(good), addsUp(bad)]).toEqual([true, false])
-    expect(better(bad, good)).toBe(good)
-    expect(better(good, bad)).toBe(good)
+    expect(better(bad, good).items).toEqual(good.items)
+    expect(better(good, bad).items).toEqual(good.items)
+  })
+  // The reader's real output for an O!Save receipt, mistakes included.
+  const OSAVE = `olsave Everyday Low Price
+0Save Trading Philippines Corporation
+VAT REG TIN: 600-000-000-00000
+Sales Invoice Number     000010880
+Transact ron Number       : 12108
+coined Tuna san Marino 1509
+2     PC   *     38.50       77.00 V
+Cookies crinkles chocolitos 6.50 x 30s
+1     PC                       38.00 V
+Filled Biscilueherriesneshery 33g x 10s
+|     BC                       72.00 V
+Carn Chipe Nacho Cheese Mr. chips 249
+1     PC                       6.25 V
+Pork chicharon Marlo's 8og
+1     PC                       47.50 V
+white Bread Classic pan de Pedirito 450g
+1     PC                      39.75 Vv
+11EMS PURCHASED: 7
+Total                       28050
+Sales:                         280.50
+PHP                 PHI     1,000.00
+vaTable sale                  250.45
+Va (12%)                      30.05
+11/3/2026 18:11 1132 2 12108
+Date Issued: 05/25/21`
+  const now = new Date(2026, 11, 22)
+  it('reads an O!Save receipt, with names above the quantities', () => {
+    const r = parseReceipt(OSAVE, now)
+    expect(r.items.map((i) => [i.raw, i.qty, i.price])).toEqual([
+      ['Coined Tuna san Marino 150g', 2, 3850], ['Cookies crinkles chocolitos 6.50 x 30s', 1, 3800],
+      ['Filled Biscilueherriesneshery 33g x 10s', 1, 7200], ['Carn Chipe Nacho Cheese Mr. chips 24g', 1, 625],
+      ["Pork chicharon Marlo's 80g", 1, 4750], ['White Bread Classic pan de Pedirito 450g', 1, 3975],
+    ])
+    expect([r.total, r.day, addsUp(r)]).toEqual([28050, '2026-11-03', true])
+    expect(S.findStore(S.emptyState(), r.head).name).toBe('O!Save')
+    expect(S.findStore(S.emptyState(), 'LCC SUPERMARKET').name).toBe('LCC')
+    expect(S.findStore(S.emptyState(), 'ACCOUNT SAVED')).toBeNull()
+  })
+  it('mixes two readings when each has one wrong price', () => {
+    const a = parseReceipt(OSAVE.replace('47.50', '41.50'), now), b = parseReceipt(OSAVE.replace('72.00', '12.00'), now)
+    expect([addsUp(a), addsUp(b), addsUp(better(a, b))]).toEqual([false, false, true])
+  })
+  it('keeps an item whose price is unreadable instead of losing it', () => {
+    const r = parseReceipt(OSAVE.replace('47.50 V', '4?.S'), now)
+    expect(r.items[4]).toMatchObject({ raw: "Pork chicharon Marlo's 80g", price: null })
+    expect(addsUp(r)).toBe(false)
   })
   it('returns nothing for text that is not a receipt', () => {
-    expect(parseReceipt('hello\nthere')).toEqual({ items: [], total: null, discount: 0 })
+    expect(parseReceipt('hello\nthere')).toMatchObject({ items: [], total: null, discount: 0, day: null })
     expect(validBarcode('4801234567893')).toBe(false)
   })
 })
@@ -75,6 +123,19 @@ describe('saving receipts', () => {
     expect(s.products[0].prices.lcc.c).toBe(2500)
     expect(s.list).toHaveLength(3)
     expect(s.trips[0].budget).toBe(0)
+  })
+  it('knows a slightly misread name, but not another size', () => {
+    const s = S.saveReceipt(start(), { storeId: 'lcc', at: now, total: 1, rows: [row({ raw: 'CORNED TUNA SAN MARINO 150G', name: 'Corned tuna' })] }, now)
+    const find = (raw, price) => S.findByReceipt(s, raw, '', { storeId: 'lcc', price })?.name
+    expect(find('coined Tuna san Marino 150g', 9900)).toBe('Corned tuna')
+    expect(find('coined Tuna san Marino 15', 2700)).toBe('Corned tuna')
+    expect(find('CORNED TUNA SAN MARINO 85G', 1500)).toBeUndefined()
+  })
+  it('deletes a wrong trip or product', () => {
+    let s = S.saveReceipt(start(), { storeId: 'lcc', at: now, total: 1, rows: [row()] }, now)
+    s = S.removeProduct(S.removeTrip(s, s.trips[0].id), s.products[2].id)
+    expect([s.trips.length, s.products.length, s.list.length]).toEqual([0, 2, 0])
+    expect(S.readBackup(JSON.stringify(s))).toEqual(s)
   })
   it('moves a short name when you link it to another product', () => {
     let s = S.saveReceipt(start(), { storeId: 'lcc', at: now, total: 1, rows: [row()] }, now)

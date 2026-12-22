@@ -1,4 +1,5 @@
 import { createWorker, OEM, PSM } from 'tesseract.js'
+export { PSM }
 
 const file = (name) => new URL(`ocr/${name}`, document.baseURI).href
 
@@ -81,8 +82,24 @@ function findPaper(small) {
 
 /** Shrink the photo, even out shadows, and turn faded print into dark text on white. */
 export async function prepare(blob, { width = 1700, low = 0.5, high = 0.88, crop = true } = {}) {
-  const img = await createImageBitmap(blob)
-  const scale = Math.min(1, width / img.width, 4000 / img.height)
+  let img = await createImageBitmap(blob)
+  if (crop) {
+    // Zoom in on the paper: small print reads far better when it is larger.
+    const s = 1000 / Math.max(img.width, img.height)
+    const rows = findPaper(shrink(img, (img.width * s) / 20, (img.height * s) / 20))
+    const found = rows?.filter(Boolean)
+    if (found?.length) {
+      const cell = 20 / s
+      const x = Math.max(0, (Math.min(...found.map((r) => r[0])) - 1) * cell)
+      const y = Math.max(0, (rows.findIndex(Boolean) - 1) * cell)
+      const w = Math.min(img.width - x, (Math.max(...found.map((r) => r[1])) + 2) * cell - x)
+      const h = Math.min(img.height - y, (rows.findLastIndex(Boolean) + 2) * cell - y)
+      const cut = await createImageBitmap(img, x, y, w, h)
+      img.close()
+      img = cut
+    }
+  }
+  const scale = Math.min(2, width / img.width, 4000 / img.height)
   const canvas = shrink(img, img.width * scale, img.height * scale)
   img.close()
   const { width: w, height: h } = canvas
@@ -108,6 +125,11 @@ export async function prepare(blob, { width = 1700, low = 0.5, high = 0.88, crop
 /** Reads the photo on the phone itself; it is never uploaded. */
 export async function readPhoto(blob, onProgress, options = {}) {
   const canvas = await prepare(blob, options)
+  return withReader(onProgress, async (read) => (await read(canvas, PSM.SINGLE_BLOCK, { rotateAuto: true })).text)
+}
+
+/** Start the reader, hand `job` a read(canvas, mode, options) function, and always clean up. */
+export async function withReader(onProgress, job) {
   let fail
   const failed = new Promise((_, no) => { fail = no })
   const starting = createWorker('eng', OEM.LSTM_ONLY, {
@@ -121,9 +143,10 @@ export async function readPhoto(blob, onProgress, options = {}) {
   let worker
   try {
     worker = await Promise.race([starting, failed])
-    await worker.setParameters({ tessedit_pageseg_mode: PSM.SINGLE_BLOCK, preserve_interword_spaces: '1' })
-    const { data } = await Promise.race([worker.recognize(canvas, { rotateAuto: true }), failed])
-    return data.text
+    return await job(async (canvas, mode, { only = '', ...options } = {}) => {
+      await worker.setParameters({ tessedit_pageseg_mode: mode, tessedit_char_whitelist: only, preserve_interword_spaces: '1' })
+      return (await Promise.race([worker.recognize(canvas, options, { text: true, blocks: true }), failed])).data
+    })
   } finally {
     worker?.terminate()
   }

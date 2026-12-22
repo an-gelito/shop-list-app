@@ -92,6 +92,18 @@ export async function codeFromPhoto(blob) {
   }
 }
 
+/** Read a barcode from an already straightened picture, such as a price tag. */
+export async function codeFromCanvas(canvas) {
+  const sure = twice()
+  for (const size of [canvas.width, canvas.width * 0.7, canvas.width * 1.5]) {
+    for (const sharp of [false, true]) {
+      const code = await look(context(), canvas, canvas.width, canvas.height, [1, size, sharp])
+      if (sure(code)) return code
+    }
+  }
+  return ''
+}
+
 /** Ask the free Open Food Facts database for a name. Sends the barcode only. */
 export async function lookupName(code) {
   try {

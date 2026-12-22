@@ -20,7 +20,8 @@ export default function ItemForm({ state, start, onSave, onRemove, onClose }) {
     want: first?.want ?? false,
     qty: String(item?.qty ?? 1),
     off: item?.off ? String(item.off / 100) : '',
-    prices: pricesOf(state, first),
+    // A price just read from the shelf is newer than the saved one.
+    prices: { ...pricesOf(state, first), ...(start.price != null && { [state.storeId]: String(start.price / 100) }) },
   }))
   const [error, setError] = useState('')
   const set = (o) => { setF((old) => ({ ...old, ...o })); setError('') }

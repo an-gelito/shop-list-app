@@ -15,16 +15,17 @@ export default function Receipt({ state, update, go, choice, draft, setDraft }) 
 
   function take(r) {
     if (!r.items.length) return setError('No items with prices were found. Lay the receipt flat, fill the photo with it, and try again in good light.')
+    const storeId = draft?.storeId ?? S.findStore(state, r.head)?.id ?? state.storeId
     const rows = r.items.map((i) => {
-      const known = S.findByReceipt(state, i.raw, i.barcode)
+      const known = S.findByReceipt(state, i.raw, i.barcode, { storeId, price: i.price })
       return { id: S.newId(), raw: i.raw, barcode: i.barcode, unit: i.unit, name: known?.name ?? i.raw, qty: String(i.qty), price: money(i.price) }
     })
     setError('')
     setPasted('')
     // Reading another part of a long receipt adds to what is already here.
     setDraft((d) => ({
-      storeId: d?.storeId ?? state.storeId,
-      day: d?.day ?? isoDay(Date.now()),
+      storeId: d?.storeId ?? storeId,
+      day: d?.day ?? r.day ?? isoDay(Date.now()),
       rows: [...(d?.rows ?? []), ...rows],
       discount: money((S.parsePeso(d?.discount ?? '') ?? 0) + r.discount || null),
       total: r.total != null ? money(r.total) : d?.total ?? '',
@@ -118,7 +119,7 @@ export default function Receipt({ state, update, go, choice, draft, setDraft }) 
     <main>
       {choice}
       <h1>Check your receipt</h1>
-      <p className="soft">The reader can make mistakes. Fix any wrong name or price. It remembers the names you change.</p>
+      <p className="soft">The reader can make mistakes. Check the store, date, and prices, and fix any wrong name. It remembers the names you change.</p>
       <div className="pair">
         <label>Store
           <select value={draft.storeId} onChange={(e) => set({ storeId: e.target.value })}>

@@ -6,6 +6,7 @@ export default function Stores({ state, update, go }) {
   const [name, setName] = useState('')
   const [error, setError] = useState('')
   const [removing, setRemoving] = useState(null)
+  const [dropping, setDropping] = useState(null)
   const cmp = S.compareStores(state)
   const diffs = S.differences(state).slice(0, 6)
   const left = (t) => {
@@ -49,9 +50,10 @@ export default function Stores({ state, update, go }) {
         <h2>Saved prices</h2>
         {!state.products.length && <p className="soft">Prices you type are saved here, with the date you last checked them.</p>}
         {state.products.toSorted((a, b) => a.name.localeCompare(b.name)).map((p) => (
-          <div className="row stack" key={p.id}><span className="strong">{p.name}</span>
+          <div className="row" key={p.id}><div className="grow stack"><span className="strong">{p.name}</span>
             <span className="soft">{state.stores.filter((s) => p.prices[s.id]).map((s) =>
               `${s.name} ${S.peso(p.prices[s.id].c)}${p.unit === 'kg' ? '/kg' : ''}, ${new Date(p.prices[s.id].at).toLocaleDateString('en-PH', { month: 'short', day: 'numeric' })}`).join(' · ') || 'No price yet'}</span></div>
+            <button className="text" aria-label={`Remove ${p.name}`} onClick={() => setDropping(p)}>Remove</button></div>
         ))}
       </section>
 
@@ -74,6 +76,8 @@ export default function Stores({ state, update, go }) {
           <button className="line">Add store</button>
         </form>
       </section>
+      {dropping && <Confirm title={`Remove ${dropping.name}?`} yes="Remove item" text="Its saved prices are deleted, and it leaves your list. Past trips stay the same."
+        onYes={() => update((s) => S.removeProduct(s, dropping.id))} onClose={() => setDropping(null)} />}
       {removing && <Confirm title={`Remove ${removing.name}?`} yes="Remove store" text="All the prices you saved for it are deleted too."
         onYes={() => update((s) => S.removeStore(s, removing.id))} onClose={() => setRemoving(null)} />}
     </main>

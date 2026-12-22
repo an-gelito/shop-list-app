@@ -148,10 +148,54 @@ function findKnown(state, name, barcode) {
 
 /** Receipts shorten names, so each product remembers the receipt names you linked to it. */
 export const receiptKey = (raw) => raw.toUpperCase().replace(/[^A-Z0-9]+/g, ' ').trim()
-export const findByReceipt = (state, raw, barcode) =>
-  (barcode && findByBarcode(state, barcode))
-  || state.products.find((p) => p.aliases?.includes(receiptKey(raw)))
-  || findByName(state, raw)
+
+/** 0 to 1: how alike two texts are, by the letters that must change. */
+function likeness(a, b) {
+  let row = Array.from({ length: b.length + 1 }, (_, i) => i)
+  for (let i = 1; i <= a.length; i++) {
+    const next = [i]
+    for (let j = 1; j <= b.length; j++) {
+      next[j] = Math.min(next[j - 1] + 1, row[j] + 1, row[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1))
+    }
+    row = next
+  }
+  return 1 - row[b.length] / Math.max(a.length, b.length, 1)
+}
+
+/**
+ * The saved product a receipt line means. The reader may get a few letters wrong each time,
+ * so a close name counts too, but only with the same size or about the same price:
+ * an 85g and a 40g pack have nearly the same name.
+ */
+export function findByReceipt(state, raw, barcode, { storeId, price } = {}) {
+  const key = receiptKey(raw), size = key.replace(/\D/g, '')
+  const exact = (barcode && findByBarcode(state, barcode))
+    || state.products.find((p) => p.aliases?.includes(key)) || findByName(state, raw)
+  if (exact) return exact
+  let best = null, top = 0.8
+  for (const p of state.products) {
+    if (barcode && p.barcode) continue // both have codes and they differ
+    const known = p.prices[storeId]?.c
+    const samePrice = price != null && known != null && Math.abs(known - price) <= known * 0.1
+    for (const name of [receiptKey(p.name), ...(p.aliases ?? [])]) {
+      if (key.length < 6 || !(samePrice || (size && size === name.replace(/\D/g, '')))) continue
+      const score = likeness(key, name)
+      if (score >= top) { top = score; best = p }
+    }
+  }
+  return best
+}
+
+/** Which of your stores a receipt is from. "0Save" and "olsave" are both O!Save. */
+export function findStore(state, text) {
+  const plain = (t) => t.toUpperCase().replace(/0/g, 'O')
+  const loose = (t) => plain(t).replace(/[^A-Z\s]|[LI]/g, '')
+  return state.stores.find((s) => {
+    const name = loose(s.name).replace(/\s/g, '')
+    return plain(text).split(/[^A-Z!]+/).includes(plain(s.name))
+      || (name.length >= 4 && loose(text).split(/\s+/).includes(name))
+  }) ?? null
+}
 
 const sameDay = (a, b) => new Date(a).toDateString() === new Date(b).toDateString()
 
@@ -254,6 +298,14 @@ export function saveItem(state, form, now = Date.now()) {
 
 export const toggleItem = (state, id) => ({
   ...state, list: state.list.map((i) => (i.id === id ? { ...i, inCart: !i.inCart } : i)),
+})
+
+export const removeTrip = (state, id) => ({ ...state, trips: state.trips.filter((t) => t.id !== id) })
+
+export const removeProduct = (state, id) => ({
+  ...state,
+  products: state.products.filter((p) => p.id !== id),
+  list: state.list.filter((i) => i.productId !== id),
 })
 
 export const removeItem = (state, id) => ({ ...state, list: state.list.filter((i) => i.id !== id) })

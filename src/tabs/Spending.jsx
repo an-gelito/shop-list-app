@@ -1,9 +1,12 @@
+import { useState } from 'react'
 import * as S from '../lib/shop.js'
+import { Confirm } from '../ui.jsx'
 
 const day = (at) => new Date(at).toLocaleDateString('en-PH', { month: 'long', day: 'numeric', year: 'numeric' })
 const versus = (n) => n < 0 ? `${S.peso(-n)} over budget` : `${S.peso(n)} under budget`
 
-export default function Spending({ state, go, setMode }) {
+export default function Spending({ state, update, go, setMode }) {
+  const [removing, setRemoving] = useState(null)
   const month = S.monthTrips(state)
   const spent = month.reduce((a, t) => a + t.total, 0)
   const budgeted = month.filter((t) => t.budget)
@@ -29,9 +32,13 @@ export default function Spending({ state, go, setMode }) {
             {t.items.map((i, n) => (
               <div className="between small" key={n}><span>{i.name}, {i.qty}{i.unit === 'kg' ? ' kg' : ''}</span><span>{S.peso(i.total)}</span></div>
             ))}
+            <button className="text" onClick={() => setRemoving(t)}>Delete this trip</button>
           </details>
         ))}
       </section>
+      {removing && <Confirm title="Delete this trip?" yes="Delete trip"
+        text={`${removing.store}, ${day(removing.at)}, ${S.peso(removing.total)}. This can’t be undone. Prices you saved stay in Stores.`}
+        onYes={() => update((s) => S.removeTrip(s, removing.id))} onClose={() => setRemoving(null)} />}
     </main>
   )
 }

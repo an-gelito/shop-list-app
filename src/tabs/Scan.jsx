@@ -7,7 +7,7 @@ import Receipt from './Receipt.jsx'
 export default function Scan({ mode, setMode, ...props }) {
   const choice = (
     <div className="choice modes" role="group" aria-label="What to scan">
-      {[['receipt', 'Receipt'], ['barcode', 'Barcode']].map(([id, name]) => (
+      {[['receipt', 'Receipt'], ['barcode', 'Price tag']].map(([id, name]) => (
         <button key={id} aria-pressed={mode === id} onClick={() => setMode(id)}>{name}</button>
       ))}
     </div>
@@ -25,42 +25,76 @@ function Barcode({ state, edit, paused, choice }) {
   const alive = useRef(true)
   useEffect(() => { alive.current = true; return () => { alive.current = false } }, [])
 
-  async function found(raw) {
+  /** `tag` is what a price tag photo gave: { price, name }. */
+  async function found(raw, tag = {}) {
     const barcode = cleanCode(raw)
+    const here = state.stores.find((s) => s.id === state.storeId).name
+    const priced = tag.price != null ? `The tag says ${S.peso(tag.price)}. Check it, then save it for ${here}.` : ''
     setError('')
-    const product = S.findByBarcode(state, barcode)
+    const product = S.findByReceipt(state, tag.name ?? '', barcode, { storeId: state.storeId, price: tag.price })
     if (product) {
       const item = state.list.find((i) => i.productId === product.id)
       return edit({
-        title: product.name, barcode, productId: product.id, itemId: item?.id, inCart: true,
-        note: item?.inCart ? 'Already in your cart. Change how many if you’re getting more.' : 'Check that the price is still right.',
+        title: product.name, barcode: barcode || product.barcode, price: tag.price, productId: product.id, itemId: item?.id, inCart: true,
+        note: item?.inCart ? 'Already in your cart. Change how many if you’re getting more.' : priced || 'Check that the price is still right.',
         save: item?.inCart ? 'Update cart' : 'Add to cart',
       })
     }
     setBusy('Looking up the name…')
-    const name = await lookupName(barcode)
+    const online = barcode ? await lookupName(barcode) : ''
+    const name = online || tag.name || ''
     if (!alive.current) return
     setBusy('')
     edit({
-      title: 'New item', barcode, name, inCart: true, save: 'Add to cart',
-      note: name ? 'Found online. Check the name, then type the shelf price.' : `Barcode ${barcode} is new. Type its name and price once and it’s saved.`,
+      title: 'New item', barcode, name, price: tag.price, inCart: true, save: 'Add to cart',
+      note: priced ? `${priced} Fix the name if it’s wrong.` : online ? 'Found online. Check the name, then type the shelf price.' : `Barcode ${barcode} is new. Type its name and price once and it’s saved.`,
     })
   }
   const latest = useRef(found)
   latest.current = found
 
-  async function photo(file) {
+  const [photo, setPhoto] = useState(null) // { file, url } while choosing where the price is
+  const showPhoto = (file) => { setError(''); setPhoto({ file, url: URL.createObjectURL(file) }) }
+  const closePhoto = () => { URL.revokeObjectURL(photo.url); setPhoto(null); setError('') }
+
+  async function barcodeOnly() {
     setError('')
-    setBusy('Reading the photo…')
+    setBusy('Reading the barcode…')
     let code = ''
-    try { code = await codeFromPhoto(file) } catch { /* same advice as not found */ }
+    try { code = await codeFromPhoto(photo.file) } catch { /* same advice as not found */ }
     if (!alive.current) return
     setBusy('')
-    if (code) found(code)
-    else setError('No barcode found in that photo. Try again closer, flat, and in good light, or type the number.')
+    if (!code) return setError('No barcode found in this photo. Take it closer and in good light, or type the number.')
+    closePhoto()
+    found(code)
   }
 
-  const watching = !paused && !busy
+  async function tapped(e) {
+    const box = e.currentTarget.getBoundingClientRect()
+    // A keyboard press has no position, so it means the middle.
+    const at = e.detail ? { x: (e.clientX - box.left) / box.width, y: (e.clientY - box.top) / box.height } : { x: 0.5, y: 0.5 }
+    setError('')
+    setBusy('Reading the price tag…')
+    let tag = null
+    try {
+      const { readTag } = await import('../lib/tag.js')
+      tag = await readTag(photo.file, at, () => {})
+    } catch { /* handled below */ }
+    if (!alive.current) return
+    setBusy('')
+    if (!tag) {
+      return setError(navigator.onLine ? 'The photo couldn’t be read. Try taking it again.'
+        : 'The first price tag needs internet to download the reader (about 7 MB). After that it works offline.')
+    }
+    if (tag.price == null && !tag.code) return setError('No price found there. Tap right on the big price numbers, or take the photo closer.')
+    // The store's logo is printed before the name.
+    const [first, ...rest] = tag.name.split(' ')
+    const logo = state.stores.some((s) => s.name.length === first.length && s.name[0].toUpperCase() === first[0]?.toUpperCase())
+    closePhoto()
+    found(tag.code, { ...tag, name: logo ? rest.join(' ') : tag.name })
+  }
+
+  const watching = !paused && !busy && !photo
   useEffect(() => {
     if (!watching) return
     let stream, stop, run = 0
@@ -100,12 +134,25 @@ function Barcode({ state, edit, paused, choice }) {
     return () => { off(); clearTimeout(hint); document.removeEventListener('visibilitychange', visible) }
   }, [watching])
 
+  if (photo) {
+    return (
+      <main>
+        <h1>Tap the price on the tag</h1>
+        <button className="tap" disabled={Boolean(busy)} onClick={tapped}><img src={photo.url} alt="Your photo. Tap the big price numbers." /></button>
+        {busy && <p className="strip" role="status">{busy}</p>}
+        {error && <p className="error" role="alert">{error}</p>}
+        <button className="line" disabled={Boolean(busy)} onClick={barcodeOnly}>No price, just a barcode</button>
+        <button className="text" disabled={Boolean(busy)} onClick={closePhoto}>Cancel</button>
+      </main>
+    )
+  }
+
   return (
     <>
       <div className="camera">
         {/* The video stays in the page even after a problem, so the camera can recover. */}
         <video ref={video} muted playsInline autoPlay aria-label="Camera view" hidden={Boolean(problem)} />
-        {problem ? <p role="alert">{problem} You can take a photo of the barcode or type its number below.</p> : (
+        {problem ? <p role="alert">{problem} You can take a photo of the price tag or type the barcode number below.</p> : (
           <>
             <div className="frame" aria-hidden="true" />
             <p className="hint" role="status">{busy || (slow ? 'Not reading? Move back a little, or take a photo' : 'Point the camera at the barcode')}</p>
@@ -114,8 +161,12 @@ function Barcode({ state, edit, paused, choice }) {
       </div>
       <main>
         {choice}
-        <h1>Scan a barcode</h1>
-        <PhotoButton camera className="line" disabled={Boolean(busy)} onPhoto={photo}>Take a photo of the barcode</PhotoButton>
+        <h1>Scan a price tag</h1>
+        <p className="soft">A photo of the shelf tag reads the price, name, and barcode. The live camera above reads the barcode only.</p>
+        <div className="pair">
+          <PhotoButton camera className="main" disabled={Boolean(busy)} onPhoto={showPhoto}>Take a photo</PhotoButton>
+          <PhotoButton className="line" disabled={Boolean(busy)} onPhoto={showPhoto}>Choose photo</PhotoButton>
+        </div>
         <form noValidate onSubmit={(e) => {
           e.preventDefault()
           if (busy) return
