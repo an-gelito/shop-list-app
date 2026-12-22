@@ -3,7 +3,7 @@ import * as S from '../lib/shop.js'
 const day = (at) => new Date(at).toLocaleDateString('en-PH', { month: 'long', day: 'numeric', year: 'numeric' })
 const versus = (n) => n < 0 ? `${S.peso(-n)} over budget` : `${S.peso(n)} under budget`
 
-export default function Spending({ state }) {
+export default function Spending({ state, go, setMode }) {
   const month = S.monthTrips(state)
   const spent = month.reduce((a, t) => a + t.total, 0)
   const budgeted = month.filter((t) => t.budget)
@@ -16,9 +16,10 @@ export default function Spending({ state }) {
         <div className="huge">{S.peso(spent)}</div>
         {budgeted.length > 0 && <p>{versus(saved)}</p>}
       </section>
+      <button className="main" onClick={() => { setMode('receipt'); go('scan') }}>Add a receipt</button>
       <section>
         <h2>Your trips</h2>
-        {!state.trips.length && <p className="empty">No trips yet. When you finish shopping, tap “Finish trip” in your list.</p>}
+        {!state.trips.length && <p className="empty">No trips yet. When you finish shopping, scan your receipt or tap “Finish trip” in your list.</p>}
         {state.trips.map((t) => (
           <details key={t.id}>
             <summary>

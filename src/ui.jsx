@@ -40,3 +40,19 @@ export function Confirm({ title, text, yes, onYes, onClose }) {
     </Dialog>
   )
 }
+
+/** A button that opens the phone's own camera, or its photos. */
+export function PhotoButton({ camera, className, disabled, onPhoto, children }) {
+  const input = useRef(null)
+  return (
+    <>
+      <button type="button" className={className} disabled={disabled} onClick={() => input.current.click()}>{children}</button>
+      <input ref={input} type="file" accept="image/*" capture={camera ? 'environment' : undefined} hidden
+        onChange={(e) => {
+          const file = e.target.files[0]
+          e.target.value = ''
+          if (file) onPhoto(file)
+        }} />
+    </>
+  )
+}

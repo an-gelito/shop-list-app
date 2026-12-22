@@ -137,20 +137,80 @@ const sameName = (a, b) => a.trim().toLowerCase() === b.trim().toLowerCase()
 export const findByBarcode = (state, code) => state.products.find((p) => p.barcode === code) ?? null
 export const findByName = (state, name) => state.products.find((p) => sameName(p.name, name)) ?? null
 
+/** The saved product for this barcode or name, if any. */
+function findKnown(state, name, barcode) {
+  const coded = barcode && findByBarcode(state, barcode)
+  if (coded) return coded
+  const named = findByName(state, name)
+  // Same name but another barcode is usually another size, so keep them apart.
+  return named && !(barcode && named.barcode && named.barcode !== barcode) ? named : null
+}
+
+/** Receipts shorten names, so each product remembers the receipt names you linked to it. */
+export const receiptKey = (raw) => raw.toUpperCase().replace(/[^A-Z0-9]+/g, ' ').trim()
+export const findByReceipt = (state, raw, barcode) =>
+  (barcode && findByBarcode(state, barcode))
+  || state.products.find((p) => p.aliases?.includes(receiptKey(raw)))
+  || findByName(state, raw)
+
+const sameDay = (a, b) => new Date(a).toDateString() === new Date(b).toDateString()
+
+/**
+ * Save a checked receipt: its prices, and the trip itself.
+ * receipt: { storeId, at, total, rows: [{ raw, name, barcode, qty, unit, price }] }
+ * Today's receipt also finishes the current trip; an old one leaves the list alone.
+ */
+export function saveReceipt(state, receipt, now = Date.now()) {
+  let products = state.products
+  const bought = new Set()
+  for (const r of receipt.rows) {
+    const old = findKnown({ products }, r.name, r.barcode)
+    const key = receiptKey(r.raw)
+    const seen = old?.prices[receipt.storeId]
+    const prices = { ...old?.prices }
+    if (!seen || seen.at <= receipt.at) prices[receipt.storeId] = { c: r.price, at: receipt.at }
+    const product = {
+      want: false,
+      ...old,
+      id: old?.id ?? newId(),
+      name: old?.name ?? r.name.trim(),
+      barcode: old?.barcode || r.barcode || '',
+      unit: old?.unit ?? r.unit,
+      aliases: [...new Set([...(old?.aliases ?? []), key])].filter(Boolean),
+      prices,
+    }
+    // A receipt name points to one product only: the one linked last.
+    const others = products.map((p) => p.id !== product.id && key && p.aliases?.includes(key)
+      ? { ...p, aliases: p.aliases.filter((a) => a !== key) } : p)
+    products = old ? others.map((p) => (p.id === old.id ? product : p)) : [...others, product]
+    bought.add(product.id)
+  }
+  const today = sameDay(receipt.at, now)
+  const trip = {
+    id: newId(),
+    at: receipt.at,
+    store: state.stores.find((s) => s.id === receipt.storeId)?.name ?? '',
+    budget: today ? state.budget : 0,
+    total: receipt.total,
+    items: receipt.rows.map((r) => ({ name: r.name.trim(), qty: r.qty, unit: r.unit, total: lineTotal(r.price, r.qty) })),
+  }
+  return {
+    ...state,
+    products,
+    trips: [trip, ...state.trips].sort((a, b) => b.at - a.at),
+    list: today ? state.list.filter((i) => !i.inCart && !bought.has(i.productId)) : state.list,
+  }
+}
+
 /**
  * Save the item form. `form.prices` is { [storeId]: centavos | null }.
  * Reuses a known product, so one product never appears twice.
  */
 export function saveItem(state, form, now = Date.now()) {
   const barcode = form.barcode || ''
-  let old = state.products.find((p) => p.id === form.productId) ?? null
-  const picked = Boolean(old)
-  if (!old && barcode) old = findByBarcode(state, barcode)
-  if (!old) {
-    const named = findByName(state, form.name)
-    // Same name but another barcode is usually another size, so keep them apart.
-    if (named && !(barcode && named.barcode && named.barcode !== barcode)) old = named
-  }
+  const chosen = state.products.find((p) => p.id === form.productId) ?? null
+  const picked = Boolean(chosen)
+  const old = chosen ?? findKnown(state, form.name, barcode)
 
   const prices = { ...old?.prices }
   for (const [storeId, c] of Object.entries(form.prices)) {
@@ -161,6 +221,7 @@ export function saveItem(state, form, now = Date.now()) {
     } else if (picked) delete prices[storeId]
   }
   const product = {
+    ...old,
     id: old?.id ?? newId(),
     name: form.name.trim(),
     barcode: barcode || old?.barcode || '',
@@ -253,6 +314,7 @@ export function readBackup(text) {
     && d.stores.some((s) => s.id === d.storeId)
     && d.products.every((p) => p && str(p.id) && str(p.name) && str(p.barcode)
       && ['pc', 'kg'].includes(p.unit) && typeof p.want === 'boolean'
+      && (p.aliases === undefined || (Array.isArray(p.aliases) && p.aliases.every(str)))
       && p.prices && typeof p.prices === 'object'
       && Object.values(p.prices).every((x) => x && cents(x.c) && Number.isFinite(x.at)))
     && d.list.every((i) => i && str(i.id) && qty(i.qty) && cents(i.off)

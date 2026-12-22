@@ -16,13 +16,16 @@ export default function App() {
   const [tab, setTab] = useState('home')
   const [form, setForm] = useState(null)
   const [budget, setBudget] = useState(false)
+  const [scanMode, setScanMode] = useState('receipt')
+  const [receipt, setReceipt] = useState(null) // kept here so changing tabs doesn't lose it
   useEffect(() => { window.scrollTo(0, 0) }, [tab])
   const Tab = TABS.find((t) => t[0] === tab)[2]
 
   return (
     <>
       {saveFailed && <p className="error banner" role="alert">Your changes can’t be saved on this phone. Free up space, or turn off private browsing.</p>}
-      <Tab state={state} update={update} go={setTab} edit={setForm} askBudget={() => setBudget(true)} paused={Boolean(form)} />
+      <Tab state={state} update={update} go={setTab} edit={setForm} askBudget={() => setBudget(true)} paused={Boolean(form)}
+        mode={scanMode} setMode={setScanMode} draft={receipt} setDraft={setReceipt} />
       <nav aria-label="Main">
         {TABS.map(([id, name]) => (
           <button key={id} aria-current={tab === id ? 'page' : undefined} onClick={() => setTab(id)}><Icon name={id} />{name}</button>

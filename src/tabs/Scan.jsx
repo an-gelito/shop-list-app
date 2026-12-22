@@ -1,11 +1,25 @@
 import { useEffect, useRef, useState } from 'react'
 import * as S from '../lib/shop.js'
-import { cleanCode, lookupName, watchVideo } from '../lib/scan.js'
+import { cleanCode, codeFromPhoto, lookupName, watchVideo } from '../lib/scan.js'
+import { PhotoButton } from '../ui.jsx'
+import Receipt from './Receipt.jsx'
 
-export default function Scan({ state, edit, paused }) {
+export default function Scan({ mode, setMode, ...props }) {
+  const choice = (
+    <div className="choice modes" role="group" aria-label="What to scan">
+      {[['receipt', 'Receipt'], ['barcode', 'Barcode']].map(([id, name]) => (
+        <button key={id} aria-pressed={mode === id} onClick={() => setMode(id)}>{name}</button>
+      ))}
+    </div>
+  )
+  return mode === 'receipt' ? <Receipt {...props} choice={choice} /> : <Barcode {...props} choice={choice} />
+}
+
+function Barcode({ state, edit, paused, choice }) {
   const video = useRef(null)
   const [problem, setProblem] = useState('')
-  const [looking, setLooking] = useState(false)
+  const [busy, setBusy] = useState('')
+  const [slow, setSlow] = useState(false)
   const [typed, setTyped] = useState('')
   const [error, setError] = useState('')
   const alive = useRef(true)
@@ -13,6 +27,7 @@ export default function Scan({ state, edit, paused }) {
 
   async function found(raw) {
     const barcode = cleanCode(raw)
+    setError('')
     const product = S.findByBarcode(state, barcode)
     if (product) {
       const item = state.list.find((i) => i.productId === product.id)
@@ -22,10 +37,10 @@ export default function Scan({ state, edit, paused }) {
         save: item?.inCart ? 'Update cart' : 'Add to cart',
       })
     }
-    setLooking(true)
+    setBusy('Looking up the name…')
     const name = await lookupName(barcode)
     if (!alive.current) return
-    setLooking(false)
+    setBusy('')
     edit({
       title: 'New item', barcode, name, inCart: true, save: 'Add to cart',
       note: name ? 'Found online. Check the name, then type the shelf price.' : `Barcode ${barcode} is new. Type its name and price once and it’s saved.`,
@@ -34,52 +49,76 @@ export default function Scan({ state, edit, paused }) {
   const latest = useRef(found)
   latest.current = found
 
-  const watching = !paused && !looking
+  async function photo(file) {
+    setError('')
+    setBusy('Reading the photo…')
+    let code = ''
+    try { code = await codeFromPhoto(file) } catch { /* same advice as not found */ }
+    if (!alive.current) return
+    setBusy('')
+    if (code) found(code)
+    else setError('No barcode found in that photo. Try again closer, flat, and in good light, or type the number.')
+  }
+
+  const watching = !paused && !busy
   useEffect(() => {
     if (!watching) return
-    let stream, stop, gone = false
-    const off = () => { stop?.(); stream?.getTracks().forEach((t) => t.stop()); stream = null }
+    let stream, stop, run = 0
+    const off = () => { run++; stop?.(); stop = null; stream?.getTracks().forEach((t) => t.stop()); stream = null }
     async function start() {
-      if (!navigator.mediaDevices?.getUserMedia) return setProblem('The camera isn’t available here. Type the barcode number below.')
+      off()
+      const mine = run
+      if (!navigator.mediaDevices?.getUserMedia) return setProblem('The camera isn’t available in this browser.')
       try {
         const got = await navigator.mediaDevices.getUserMedia({
-          audio: false, video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } },
+          audio: false, video: { facingMode: 'environment', width: { ideal: 1920 }, height: { ideal: 1080 } },
         })
-        if (gone || document.hidden) return got.getTracks().forEach((t) => t.stop())
-        off()
+        if (mine !== run) return got.getTracks().forEach((t) => t.stop())
         stream = got
+        const [track] = got.getVideoTracks()
+        if (track.getCapabilities?.().focusMode?.includes('continuous')) {
+          track.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }).catch(() => {})
+        }
         video.current.srcObject = got
         await video.current.play()
+        if (mine !== run) return
         setProblem('')
         stop = watchVideo(video.current, (code) => { off(); latest.current(code) },
-          () => { off(); setProblem('The scanner couldn’t start. Type the barcode number below.') })
+          (e) => { off(); setProblem(`The scanner couldn’t start (${e.name}).`) })
       } catch (e) {
-        if (gone) return
+        if (mine !== run) return
         off()
-        setProblem(e.name === 'NotAllowedError'
-          ? 'Camera access is off. Allow it in your browser settings, or type the barcode number below.'
-          : 'The camera couldn’t start. Type the barcode number below.')
+        setProblem(e.name === 'NotAllowedError' ? 'Camera access is off. Allow the camera for this app in your phone’s settings.'
+          : `The camera couldn’t start (${e.name}).`)
       }
     }
     // Phones stop the camera when you leave the app, so start it again on return.
     const visible = () => { if (document.hidden) off(); else start() }
     start()
+    const hint = setTimeout(() => setSlow(true), 7000)
     document.addEventListener('visibilitychange', visible)
-    return () => { gone = true; off(); document.removeEventListener('visibilitychange', visible) }
+    return () => { off(); clearTimeout(hint); document.removeEventListener('visibilitychange', visible) }
   }, [watching])
 
   return (
     <>
       <div className="camera">
-        {problem ? <p role="alert">{problem}</p> : <video ref={video} muted playsInline aria-label="Camera view" />}
-        {!problem && <div className="frame" aria-hidden="true" />}
-        {!problem && <p className="hint" role="status">{looking ? 'Looking up the name…' : 'Point the camera at the barcode'}</p>}
+        {/* The video stays in the page even after a problem, so the camera can recover. */}
+        <video ref={video} muted playsInline autoPlay aria-label="Camera view" hidden={Boolean(problem)} />
+        {problem ? <p role="alert">{problem} You can take a photo of the barcode or type its number below.</p> : (
+          <>
+            <div className="frame" aria-hidden="true" />
+            <p className="hint" role="status">{busy || (slow ? 'Not reading? Move back a little, or take a photo' : 'Point the camera at the barcode')}</p>
+          </>
+        )}
       </div>
       <main>
-        <h1>Scan an item</h1>
+        {choice}
+        <h1>Scan a barcode</h1>
+        <PhotoButton camera className="line" disabled={Boolean(busy)} onPhoto={photo}>Take a photo of the barcode</PhotoButton>
         <form noValidate onSubmit={(e) => {
           e.preventDefault()
-          if (looking) return
+          if (busy) return
           const code = cleanCode(typed)
           if (code.length < 8 || code.length > 14) return setError('Type all the numbers under the barcode (8 to 14 digits).')
           setTyped('')
